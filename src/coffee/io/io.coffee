@@ -286,7 +286,52 @@ io =
     "data:image/svg+xml;charset=utf-8;base64,#{@makeBase64()}"
 
 
-  makePNGURI: (elements = ui.elements, maxDimen = undefined) ->
+  # Browsers refuse to export canvases much bigger than this
+  # (toDataURL returns an empty "data:," string), so cap PNG sides here.
+  MAX_PNG_DIMENSION: 8192
+
+
+  pngNaturalSize: (elements = ui.elements) ->
+    # The size, in pixels, a PNG export would have with no scaling.
+    if elements.length
+      bounds = @getBounds(elements)
+    else
+      bounds = @getBounds(dom.main)
+    { width: bounds.width, height: bounds.height }
+
+
+  pngScaleFactors: (natural, size) ->
+    # Given the natural size and a requested { width, height },
+    # return [scaleX, scaleY], or null if the request is empty or invalid.
+    # Give only one dimension to keep the aspect ratio.
+    return null if not size?
+    return null unless natural.width > 0 and natural.height > 0
+
+    width  = parseFloat size.width
+    height = parseFloat size.height
+    width  = null unless width > 0
+    height = null unless height > 0
+    return null unless width? or height?
+
+    width  = Math.min(width,  @MAX_PNG_DIMENSION) if width?
+    height = Math.min(height, @MAX_PNG_DIMENSION) if height?
+
+    sx = if width?  then width  / natural.width  else height / natural.height
+    sy = if height? then height / natural.height else sx
+
+    # One dimension given: don't let the other one blow past the cap either
+    if not (width? and height?)
+      cap = Math.min(@MAX_PNG_DIMENSION / natural.width, @MAX_PNG_DIMENSION / natural.height)
+      sx = sy = Math.min(sx, cap)
+
+    [sx, sy]
+
+
+  makePNGURI: (elements = ui.elements, maxDimen = undefined, size = undefined) ->
+    # elements: what to draw (defaults to the whole drawing)
+    # maxDimen: fit the longest side into this many pixels (used for thumbnails)
+    # size:     { width, height } in pixels for the exported PNG.
+    #           Takes priority over maxDimen. Give one side to keep the ratio.
     sandbox = dom.pngSandbox
     context = sandbox.getContext("2d")
 
@@ -298,7 +343,16 @@ io =
     sandbox.setAttribute "width", bounds.width
     sandbox.setAttribute "height", bounds.height
 
-    if maxDimen?
+    scale = @pngScaleFactors(bounds, size)
+
+    if scale?
+      [sx, sy] = scale
+      # Resizing the canvas also resets the context's transform
+      sandbox.setAttribute "width",  Math.max(1, Math.round(bounds.width  * sx))
+      sandbox.setAttribute "height", Math.max(1, Math.round(bounds.height * sy))
+      context.scale(sx, sy)
+
+    else if maxDimen?
       s = Math.max(context.canvas.width, context.canvas.height) / maxDimen
       context.canvas.width /= s
       context.canvas.height /= s
